@@ -1,4 +1,9 @@
-# Bambu LED Status Bar
+# A fork of the Bambu LED Status Bar from https://github.com/brunohvp
+
+Applied a few fixes for the main issue I had which caused the LED'S to randomly flash no matter what the printer was doing.
+Uses a different FastLED Layout and newer FastLED Version.
+Might use a new Platformio Version not sure on that.
+Adds a OTA Updater to the web url. (In the works!)
 
 An ESP32 that talks **directly** to your Bambu Lab printer over MQTT (LAN Mode) and turns
 a WS2811 LED strip into a progress/status bar. No Home Assistant, no WLED, no cloud —
@@ -13,9 +18,8 @@ If you'd rather run the Home Assistant + WLED version instead, see
 > I know my way around a lot of this stuff but I'm not good with coding, so
 > AI (Claude) did the actual development here. Even with that help it took a good while
 > to get to something stable and easy enough for someone else to replicate. It works, but
-> expect rough edges. Ideas, suggestions and improvements are very welcome — open an
-> issue or a PR.
-
+> expect rough edges. For any ideas, changes or other fixes contact the OG maker of this project.
+> If you want to apply fixes or anything to my fork feel free.
 ## What it does
 
 - Connects straight to the printer's LAN Mode MQTT broker (TLS, port 8883). That's it —
