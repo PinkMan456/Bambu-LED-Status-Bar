@@ -1,9 +1,25 @@
-# A fork of the Bambu LED Status Bar from https://github.com/brunohvp
+# Bambu LED Status Bar (fork)
 
-Applied a few fixes for the main issue I had which caused the LED'S to randomly flash no matter what the printer was doing.
-Uses a different FastLED Layout and newer FastLED Version.
-Might use a new Platformio Version not sure on that.
-Adds a OTA Updater to the web url. (In the works!)
+Fork of [brunohvp/Bambu-LED-Status-Bar](https://github.com/brunohvp/Bambu-LED-Status-Bar).
+All credit for the original project goes to its author. The original has no
+license file, so this fork is shared with credit and in the same spirit; for
+ideas or fixes to the original, contact the original author.
+
+**Why this fork exists:** on my setup (ESP32 DevKit, WS2811 COB strip, printer in LAN
+mode) the strip randomly flashed wrong colors in every state, including idle, with the
+pre-built firmware. Reinstalling it twice didn't help, and the same hardware was clean
+on WLED. After the changes below it has been clean through several prints and a day of
+idle. I changed several things at once, so I can't say which one fixed it.
+
+**What's different from upstream:**
+- Status struct guarded by a mutex (the LED task and web handlers copied it while MQTT
+  messages rewrote it)
+- LED task stack 3072 -> 4096 bytes, priority 1 -> 2
+- FastLED dithering off, frame rate 40 fps -> 25 fps
+- FastLED pinned to 3.10.10 (the pre-built upstream firmware used an older FastLED
+  layout), platform pinned to <version from `pio pkg list`>
+- `min_spiffs.csv` partition table (the firmware no longer fits the default one)
+- Firmware update from the status page (in testing, no password, home networks only)
 
 An ESP32 that talks **directly** to your Bambu Lab printer over MQTT (LAN Mode) and turns
 a WS2811 LED strip into a progress/status bar. No Home Assistant, no WLED, no cloud —
