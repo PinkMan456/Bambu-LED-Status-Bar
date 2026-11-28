@@ -1,27 +1,36 @@
 # Bambu LED Status Bar (fork)
 
 Fork of [brunohvp/Bambu-LED-Status-Bar](https://github.com/brunohvp/Bambu-LED-Status-Bar).
-All credit for the original project goes to its author. The original has no
-license file, so this fork is shared with credit and in the same spirit; for
-ideas or fixes to the original, contact the original author.
+All credit for the original project goes to its author. The original has no license
+file, so this fork is shared with credit and in the same spirit. For ideas or fixes
+to the original, contact the original author.
 
-**Why this fork exists:** on my setup (ESP32 DevKit, WS2811 COB strip, printer in LAN
-mode) the strip randomly flashed wrong colors in every state, including idle, with the
-pre-built firmware. Reinstalling it twice didn't help, and the same hardware was clean
-on WLED. After the changes below it has been clean through several prints and a day of
-idle. I changed several things at once, so I can't say which one fixed it.
+**Why this fork exists:** on my setup (ESP32 DevKit, WS2811 COB strip, Bambu Lab X2D)
+the strip randomly flashed wrong colors in every state, including idle, with the
+pre-built upstream firmware. Reinstalling it twice didn't help, and the same hardware
+was clean on WLED. After the changes below it has been clean through several prints
+and a day of idle. I changed several things at once, so I can't say which one fixed it.
+My build resolved to FastLED 3.10.10; the library versions are not pinned yet, so a
+fresh build may pick up a newer one.
 
 **What's different from upstream:**
-- Status struct guarded by a mutex (the LED task and web handlers copied it while MQTT
-  messages rewrote it)
+
+- Status struct guarded by a mutex (the LED task and web handlers copied it while
+  MQTT messages rewrote it)
 - LED task stack 3072 -> 4096 bytes, priority 1 -> 2
 - FastLED dithering off, frame rate 40 fps -> 25 fps
-- FastLED pinned to 3.10.10 (the pre-built upstream firmware used an older FastLED
-  layout), platform pinned to <version from `pio pkg list`>
 - `min_spiffs.csv` partition table (the firmware no longer fits the default one)
 - Firmware update from the status page (in testing, no password, home networks only)
 
-An ESP32 that talks **directly** to your Bambu Lab printer over MQTT (LAN Mode) and turns
+> **Status (from the original author):** work in progress. This started as a project to
+> learn and have fun with; the original was developed with help from AI (Claude) and
+> expects rough edges.
+>
+> **This fork:** the changes above were also developed with AI help and tested on one
+> setup (ESP32 DevKit, WS2811 COB strip, Bambu Lab X2D). For issues or fixes to this
+> fork, open an issue or PR here. For the upstream project, contact its author.
+
+An ESP32 that talks **directly** to your Bambu Lab printer over its local MQTT connection and turns
 a WS2811 LED strip into a progress/status bar. No Home Assistant, no WLED, no cloud —
 just the ESP32 and the printer. It's the successor to
 [Bambu Lab P2S LED Progress/Status Bar](https://makerworld.com/en/models/2172105-bambu-lab-p2s-led-progress-status-bar-ha-mqtt),
@@ -30,15 +39,9 @@ The MakerWorld page also has the 3D-printable LED mount, wiring guide and parts 
 If you'd rather run the Home Assistant + WLED version instead, see
 [Bambu Lab LED Status Bar - HomeAssistant V2.pdf](docs/Bambu%20Lab%20LED%20Status%20Bar%20-%20HomeAssistant%20V2.pdf).
 
-> **Status: work in progress.** This was a project to learn and have fun with —
-> I know my way around a lot of this stuff but I'm not good with coding, so
-> AI (Claude) did the actual development here. Even with that help it took a good while
-> to get to something stable and easy enough for someone else to replicate. It works, but
-> expect rough edges. For any ideas, changes or other fixes contact the OG maker of this project.
-> If you want to apply fixes or anything to my fork feel free.
 ## What it does
 
-- Connects straight to the printer's LAN Mode MQTT broker (TLS, port 8883). That's it —
+- Connects straight to the printer's local MQTT broker (TLS, port 8883). That's it —
   no Bambu Studio, no Handy app, nothing else running.
 - Web-based setup wizard for WiFi + printer discovery. No credentials baked into the
   firmware, no recompiling every time you want to point it at a different printer.
@@ -155,7 +158,9 @@ If the serial port doesn't show up automatically, check which `COMx` (Windows) o
    printer doesn't show up right away, just hit **Search again**. See yours in the list?
    Tap it and the IP/serial fill themselves in; you still need to type the **Access
    Code** yourself (the printer never broadcasts that one). Not showing up at all
-   (different subnet/VLAN)? Use **Enter printer info manually** instead.
+   (different subnet/VLAN)? Use **Enter printer info manually** instead. (LAN Only Mode
+   or cloud mode? See the **Tested modes** note under *Finding your printer's IP /
+   Serial / Access Code* below.)
 
    <img src="docs/screenshots/04-printer-found.png" width="360" alt="Step 2: printer found on the network">
    <img src="docs/screenshots/05-access-code.png" width="360" alt="Step 2: entering the LAN Mode access code">
@@ -173,6 +178,12 @@ If the serial port doesn't show up automatically, check which `COMx` (Windows) o
 On the printer's screen: **Settings → WLAN → LAN Only Mode**, turn it on. Then tap the
 gear/info icon next to it for the **Access Code** and **Serial**. The IP's on the
 printer's network screen, or just check your router.
+
+> **Tested modes:** on my X2D this works with the printer in LAN Only Mode and with it
+> connected to Bambu Cloud, as long as the ESP32 can reach the printer's IP on the local
+> network and you enter its access code. The original guide says to enable LAN Only
+> Mode; other models or firmware versions may behave differently, so try LAN Only Mode
+> first if it doesn't connect.
 
 ## The web UI
 
