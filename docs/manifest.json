@@ -1,11 +1,11 @@
 {
   "name": "Bambu LED Status Bar",
-  "version": "0.1.0",
+  "version": "0.1.0-fix1",
   "builds": [
     {
       "chipFamily": "ESP32",
       "parts": [
-        { "path": "firmware.factory.bin", "offset": 0 }
+        { "path": "firmware.bin", "offset": 0 }
       ]
     }
   ]
