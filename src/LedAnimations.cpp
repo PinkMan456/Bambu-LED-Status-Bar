@@ -10,7 +10,7 @@
 // effects this project used to run — see README.
 
 static CRGB leds[LED_COUNT];
-static const uint16_t FRAME_INTERVAL_MS = 25; // ~40fps
+static const uint16_t FRAME_INTERVAL_MS = 40; // ~25fps (was 25ms/40fps) - plenty for these fades, and ~37% fewer frames sent to the strip
 
 static unsigned long lastFrameMs = 0;
 static unsigned long idleSinceMs = 0;
@@ -117,6 +117,10 @@ static void renderEffect(const StateAnimConfig &c, int percent, uint8_t speed, u
 
 void LedAnimations::begin() {
     FastLED.addLeds<WS2811, LED_DATA_PIN, LED_COLOR_ORDER>(leds, LED_COUNT);
+    // Temporal dithering changes pixel values slightly from frame to frame at any
+    // brightness below 255, even for solid colors. Not needed for a 10-segment
+    // status bar, so turn it off and send steadier data.
+    FastLED.setDither(DISABLE_DITHER);
     FastLED.setBrightness(LED_MAX_BRIGHTNESS);
     // Deliberately no fill_solid()/show() here — the strip has its own power
     // and already holds whatever it displayed before this boot; blacking it

@@ -387,7 +387,9 @@ static void startStaMode() {
     // timing disruption (see WiFi.setSleep(false) above). FreeRTOS still
     // preemptively time-slices this against loop() on the same core, which is
     // all that's needed to survive a blocking MQTT reconnect without stutter.
-    xTaskCreatePinnedToCore(ledTask, "led", 3072, nullptr, 1, nullptr, 1);
+    // Stack raised 3072 -> 4096 (Serial.printf + FastLED.show() both run on this
+    // task) and priority raised 1 -> 2 so a busy loop()/TLS task cannot delay a frame.
+    xTaskCreatePinnedToCore(ledTask, "led", 4096, nullptr, 2, nullptr, 1);
 
     if (state.hasPrinter()) {
         PrinterMqtt::begin(state.printerIp, state.printerSerial, state.printerAccessCode);

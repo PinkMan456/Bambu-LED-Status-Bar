@@ -3,6 +3,8 @@
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 #include "Log.h"
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 // Bambu Lab's local MQTT protocol (LAN Mode / Developer Mode), documented by the
 // community at https://github.com/Doridian/OpenBambuAPI/blob/main/mqtt.md
@@ -49,6 +51,11 @@ static PubSubClient *mqtt = nullptr;
 static String g_ip, g_serial, g_accessCode;
 static String g_reportTopic;
 static PrinterStatus g_status;
+// Guards g_status. It is written by onMessage() (loop task) and copied by
+// getStatus() from the LED task and the web handlers. The struct holds Arduino
+// Strings, so an unsynchronised copy can read a buffer that is being freed or
+// reallocated (heap corruption / crash / reboot).
+static SemaphoreHandle_t g_statusLock = xSemaphoreCreateMutex();
 static unsigned long g_lastReconnectAttempt = 0;
 
 // The printer sends a report roughly once a second. If PubSubClient still
@@ -180,6 +187,8 @@ static void onMessage(char *topic, byte *payload, unsigned int length) {
         return;
     }
 
+    if (g_statusLock) xSemaphoreTake(g_statusLock, portMAX_DELAY);
+
     if (!print["gcode_state"].isNull()) {
         g_status.gcodeState = print["gcode_state"].as<String>();
         g_status.state = mapGcodeState(g_status.gcodeState);
@@ -280,6 +289,8 @@ static void onMessage(char *topic, byte *payload, unsigned int length) {
         Serial.printf("[MQTT] progress: %d%%\n", g_status.percent);
         lastLoggedPercent = g_status.percent;
     }
+
+    if (g_statusLock) xSemaphoreGive(g_statusLock);
 }
 
 // Fully tears down the TLS + MQTT client objects (not just their sockets) so no
@@ -375,4 +386,10 @@ void PrinterMqtt::loop() {
 }
 
 bool PrinterMqtt::isConnected() { return mqtt && mqtt->connected(); }
-PrinterStatus PrinterMqtt::getStatus() { return g_status; }
+PrinterStatus PrinterMqtt::getStatus() {
+    if (!g_statusLock) return g_status;
+    xSemaphoreTake(g_statusLock, portMAX_DELAY);
+    PrinterStatus copy = g_status;
+    xSemaphoreGive(g_statusLock);
+    return copy;
+}
