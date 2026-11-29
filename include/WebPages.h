@@ -357,6 +357,14 @@ static const char STATUS_PAGE_HTML[] PROGMEM = R"HTML(
     </div>
 
     <div class="card">
+      <h2 class="sech2">Firmware update</h2>
+      <input type="file" id="fwFile" accept=".bin">
+      <button id="btnUpdate">Upload firmware</button>
+      <progress id="fwProg" value="0" max="100" hidden style="width:100%;margin-top:12px"></progress>
+      <p class="hint" id="fwMsg">Choose firmware.bin from .pio/build/esp32dev/ (not firmware_factory.bin). Do not update during a print.</p>
+    </div>
+
+    <div class="card">
       <button id="btnWifi">Reconfigure WiFi</button>
       <button id="btnFactory" class="danger">Factory reset</button>
     </div>
@@ -470,8 +478,40 @@ async function load(){
   else if (d.mqtt_connected) { dot.className = 'dot on'; label.textContent = 'MQTT: connected'; }
   else { dot.className = 'dot off'; label.textContent = 'MQTT: disconnected'; }
 }
-setInterval(load, 2000);
+let fwBusy = false;
+setInterval(() => { if (!fwBusy) load(); }, 2000);
 load();
+
+document.getElementById('btnUpdate').addEventListener('click', () => {
+  const file = document.getElementById('fwFile').files[0];
+  const msg = document.getElementById('fwMsg');
+  const prog = document.getElementById('fwProg');
+  const btn = document.getElementById('btnUpdate');
+  if (!file) { msg.textContent = 'Pick firmware.bin first.'; return; }
+  if (!confirm('Upload "' + file.name + '" and restart the device? Do not do this during a print.')) return;
+  fwBusy = true;
+  btn.disabled = true;
+  const x = new XMLHttpRequest();
+  x.open('POST', '/update');
+  x.upload.onprogress = (e) => { prog.hidden = false; if (e.lengthComputable) prog.value = e.loaded / e.total * 100; };
+  x.onload = () => {
+    if (x.status === 200) {
+      msg.textContent = 'Done. Restarting; this page reloads in 20 seconds.';
+      setTimeout(() => location.reload(), 20000);
+    } else {
+      msg.textContent = 'Failed: ' + x.responseText;
+      fwBusy = false; btn.disabled = false;
+    }
+  };
+  x.onerror = () => {
+    msg.textContent = 'Connection lost. It may be restarting; this page reloads in 30 seconds.';
+    setTimeout(() => location.reload(), 30000);
+  };
+  const fd = new FormData();
+  fd.append('update', file, file.name);
+  msg.textContent = 'Uploading...';
+  x.send(fd);
+});
 
 document.getElementById('btnWifi').addEventListener('click', async () => {
   if(!confirm('Erase WiFi credentials and reboot into setup mode?')) return;

@@ -1,7 +1,7 @@
 #pragma once
 
 // ---- Project / firmware identity ----
-#define FIRMWARE_VERSION        "0.1.0"
+#define FIRMWARE_VERSION        "0.2.1"
 #define PROJECT_NAME             "Bambu LED Status"
 #define PROJECT_MAKERWORLD_URL   "https://makerworld.com/en/models/2172105-bambu-lab-p2s-led-progress-status-bar"
 #define PROJECT_GITHUB_URL       "https://github.com/brunohvp/Bambu-LED-Status-Bar"

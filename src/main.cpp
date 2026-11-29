@@ -6,6 +6,8 @@
 #include <ArduinoJson.h>
 #include <ESPmDNS.h>
 #include <esp_task_wdt.h>
+#include <Update.h>
+#include <esp_system.h>
 
 #include "AppConfig.h"
 #include "Storage.h"
@@ -319,7 +321,11 @@ static const unsigned long STATE_STALE_MS = 30UL * 1000UL;
 // effects (a full-strip fade/wave) hid that stall well; Loading's single
 // moving pixel made it obvious as a visible stutter.
 static void ledTask(void *) {
+    // Watched by the task watchdog: if this task ever hangs (stuck in getStatus() or
+    // FastLED.show()) for the watchdog timeout, the board reboots instead of freezing.
+    esp_task_wdt_add(NULL);
     for (;;) {
+        esp_task_wdt_reset();
         PrinterStatus ps = PrinterMqtt::getStatus();
         // Trust the last known state through brief reconnects (the printer
         // re-asserts it every ~1s anyway) — snapping to Unknown on every
@@ -331,6 +337,51 @@ static void ledTask(void *) {
         PrinterState ledState = (state.hasPrinter() && ps.everConnected && !stale) ? ps.state : PrinterState::Unknown;
         LedAnimations::update(ledState, ps.percent, ps.chamberLightOn);
         vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+// ---------------- web firmware update (OTA) ----------------
+// The upload form lives on the Status page (WebPages.h) and POSTs the app image
+// (.pio/build/esp32dev/firmware.bin, NOT firmware_factory.bin) to /update. The
+// first build that contains this has to be flashed over USB; after that updates
+// can be done from the browser. No password: home network only.
+
+static bool otaRejected = false;
+
+static void handleUpdateUpload(AsyncWebServerRequest *request, const String &filename,
+                               size_t index, uint8_t *data, size_t len, bool final) {
+    if (index == 0) {
+        otaRejected = false;
+        // An app image starts with 0xE9. The factory/merged image starts with 0xFF.
+        if (len == 0 || data[0] != 0xE9) {
+            otaRejected = true;
+            Log::add("[OTA] rejected %s: not an app image (use firmware.bin)", filename.c_str());
+            return;
+        }
+        Log::add("[OTA] update started: %s", filename.c_str());
+        if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+            otaRejected = true;
+            Update.printError(Serial);
+            Log::add("[OTA] could not start update");
+            return;
+        }
+    }
+    if (otaRejected) return;
+    if (len && Update.write(data, len) != len) {
+        otaRejected = true;
+        Update.printError(Serial);
+        Update.abort();
+        Log::add("[OTA] write failed, update aborted");
+        return;
+    }
+    if (final) {
+        if (Update.end(true)) {
+            Log::add("[OTA] update finished: %u bytes", (unsigned)(index + len));
+        } else {
+            otaRejected = true;
+            Update.printError(Serial);
+            Log::add("[OTA] update failed at the end");
+        }
     }
 }
 
@@ -374,6 +425,15 @@ static void startStaMode() {
     auto *saveAnimHandler = new AsyncCallbackJsonWebHandler("/api/anim", handleSaveAnim);
     server.addHandler(saveAnimHandler);
     server.on("/api/anim/reset", HTTP_POST, handleResetAnim);
+    server.on("/update", HTTP_POST, [](AsyncWebServerRequest *request) {
+        bool ok = !otaRejected && !Update.hasError();
+        AsyncWebServerResponse *response = request->beginResponse(
+            ok ? 200 : 400, "text/plain",
+            ok ? "Update OK, restarting" : "Update failed or rejected (use firmware.bin, not firmware_factory.bin)");
+        response->addHeader("Connection", "close");
+        request->send(response);
+        if (ok) requestRestart(1500);
+    }, handleUpdateUpload);
     server.begin();
 
     Serial.println("=====================================");
@@ -416,6 +476,36 @@ static bool tryConnectSTA() {
     return WiFi.status() == WL_CONNECTED;
 }
 
+// Survives a software restart (not a power loss), so the next boot can report why we
+// rebooted ourselves. Only trusted when the reset reason is ESP_RST_SW.
+static const uint32_t WIFI_WD_MAGIC = 0xB4B4C0DE;
+static RTC_NOINIT_ATTR uint32_t g_wifiWdMagic;
+
+// Last memory/uptime sample, refreshed every 30 s. RTC memory survives watchdog,
+// crash and software resets (but not a power loss), so after one of those the next
+// boot can report what the heap looked like just before it happened.
+static const uint32_t HEARTBEAT_MAGIC = 0x4845414Cu;
+static RTC_NOINIT_ATTR uint32_t g_hbMagic;
+static RTC_NOINIT_ATTR uint32_t g_hbUptimeS;
+static RTC_NOINIT_ATTR uint32_t g_hbFree;
+static RTC_NOINIT_ATTR uint32_t g_hbLargest;
+static RTC_NOINIT_ATTR uint32_t g_hbMinFree;
+
+static const char *resetReasonName(esp_reset_reason_t r) {
+    switch (r) {
+        case ESP_RST_POWERON:   return "power-on";
+        case ESP_RST_EXT:       return "external reset pin";
+        case ESP_RST_SW:        return "software restart";
+        case ESP_RST_PANIC:     return "panic / crash";
+        case ESP_RST_INT_WDT:   return "interrupt watchdog";
+        case ESP_RST_TASK_WDT:  return "task watchdog";
+        case ESP_RST_WDT:       return "other watchdog";
+        case ESP_RST_DEEPSLEEP: return "deep sleep wake";
+        case ESP_RST_BROWNOUT:  return "brownout";
+        default:                return "unknown";
+    }
+}
+
 // ---------------- Arduino entrypoints ----------------
 
 void setup() {
@@ -435,6 +525,21 @@ void setup() {
     Serial.begin(115200);
     delay(300);
     Serial.printf("\n%s v%s booting\n", PROJECT_NAME, FIRMWARE_VERSION);
+    {
+        esp_reset_reason_t rr = esp_reset_reason();
+        Log::add("[BOOT] v%s, last reset: %s (%d)", FIRMWARE_VERSION, resetReasonName(rr), (int)rr);
+        if (rr == ESP_RST_SW && g_wifiWdMagic == WIFI_WD_MAGIC) {
+            Log::add("[BOOT] that restart was the Wi-Fi watchdog (Wi-Fi was down for 5 min)");
+        }
+        g_wifiWdMagic = 0;
+        if (rr != ESP_RST_POWERON && g_hbMagic == HEARTBEAT_MAGIC) {
+            Log::add("[BOOT] before that: up %lus, heap free %u, largest %u, lowest %u",
+                     (unsigned long)g_hbUptimeS, (unsigned)g_hbFree,
+                     (unsigned)g_hbLargest, (unsigned)g_hbMinFree);
+        }
+        g_hbMagic = 0;
+    }
+    esp_task_wdt_add(NULL); // watch the loop task too (a hang becomes a reboot, not a freeze)
 
     pinMode(STATUS_LED_PIN, OUTPUT);
     setStatusLed(false);
@@ -451,6 +556,32 @@ void setup() {
 }
 
 void loop() {
+    esp_task_wdt_reset();
+    if (!apMode) {
+        // Self-heal if Wi-Fi never comes back: nudge a reconnect after 1 minute, reboot
+        // after 5. Station mode only; has no effect while Wi-Fi is up.
+        static unsigned long wifiDownSinceMs = 0;
+        static bool wifiReconnectTried = false;
+        if (WiFi.status() == WL_CONNECTED) {
+            wifiDownSinceMs = 0;
+            wifiReconnectTried = false;
+        } else {
+            unsigned long nowMs = millis();
+            if (wifiDownSinceMs == 0) wifiDownSinceMs = nowMs;
+            unsigned long downMs = nowMs - wifiDownSinceMs;
+            if (downMs > 60000UL && !wifiReconnectTried) {
+                wifiReconnectTried = true;
+                Log::add("[WiFi] down for 60s, forcing a reconnect");
+                WiFi.reconnect();
+            }
+            if (downMs > 300000UL) {
+                Serial.println("[WiFi] down for 5 min, restarting");
+                g_wifiWdMagic = WIFI_WD_MAGIC;
+                delay(100);
+                ESP.restart();
+            }
+        }
+    }
     if (apMode) {
         dnsServer.processNextRequest();
         // slow blink in setup mode
@@ -474,6 +605,17 @@ void loop() {
         // heap is fragmented, even if the free total looks healthy.
         Serial.printf("[SYS] free heap: %u bytes (largest block: %u)\n",
                       (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+        // Also surface a low-memory warning in the Diagnostics panel (TLS needs a big
+        // contiguous block; running out is a plausible cause of the MQTT link dying).
+        g_hbUptimeS = (uint32_t)(millis() / 1000UL);
+        g_hbFree = (uint32_t)ESP.getFreeHeap();
+        g_hbLargest = (uint32_t)ESP.getMaxAllocHeap();
+        g_hbMinFree = (uint32_t)ESP.getMinFreeHeap();
+        g_hbMagic = HEARTBEAT_MAGIC;
+        if (ESP.getMaxAllocHeap() < 30000) {
+            Log::add("[SYS] low memory: %u free, largest block %u",
+                     (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+        }
     }
 
     if (restartRequested && millis() > restartAtMs) {
