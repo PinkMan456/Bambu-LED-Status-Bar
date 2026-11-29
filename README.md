@@ -187,7 +187,7 @@ printer's network screen, or just check your router.
 
 ## The web UI
 
-- **`http://bambuled.local`** — live status page: network info, whether MQTT's connected,
+- **`http://bambuled.local`** — live status page: network info, whether MQTT's connected, a OTA updater,
   and a 10-segment preview that mirrors what the real strip is doing.
 
   <img src="docs/screenshots/ui-01-status.png" width="420" alt="Status page">
